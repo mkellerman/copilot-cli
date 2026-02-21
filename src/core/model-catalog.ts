@@ -22,6 +22,7 @@ interface StoredModelCatalogEntry {
   profileId: string;
   updatedAt: number;
   lastAttemptAt: number;
+  validatedAt?: number;
   ttlMs: number;
   models: string[];
   rawModels: CopilotModel[];
@@ -44,6 +45,7 @@ export interface ModelCatalogEntry {
   expiresAt: number;
   ttlMs: number;
   ageMs: number;
+  validatedAt?: number;
   status: CatalogStatus;
   models: string[];
   rawModels: CopilotModel[];
@@ -210,6 +212,7 @@ export class ModelCatalog {
         profileId,
         updatedAt: completedAt,
         lastAttemptAt: completedAt,
+        validatedAt: validated ? completedAt : undefined,
         ttlMs,
         models: workingModels,
         rawModels,
@@ -327,6 +330,7 @@ export class ModelCatalog {
       expiresAt,
       ttlMs: entry.ttlMs,
       ageMs,
+      validatedAt: entry.validatedAt,
       status,
       models: [...entry.models],
       rawModels: entry.rawModels.map((model) => ({ ...model })),

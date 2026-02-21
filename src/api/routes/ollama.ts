@@ -77,41 +77,37 @@ export function registerOllamaRoutes(
     }
 
     const profileId = resolveProfileIdForToken(activeToken);
-    let entry: ModelCatalogEntry | undefined;
+    let modelIds: string[] = [];
+    let modified = new Date().toISOString();
+
     if (profileId) {
-      entry = modelCatalog.getEntry(profileId);
-      if ((!entry || entry.models.length === 0) && getLevel() >= 2) {
-        log(2, 'models', 'catalog cold, attempting refresh', { profileId });
-      }
-      if (!entry || entry.models.length === 0) {
-        try {
-          entry = await modelCatalog.ensureFreshProfile(profileId, activeToken, { source: 'manual' });
-        } catch (error) {
-          if (getLevel() >= 1) {
-            log(1, 'models', 'catalog refresh failed', { error: (error as any)?.message || String(error) });
-          }
+      const entry = modelCatalog.getEntry(profileId);
+      if (entry && entry.models.length > 0) {
+        // Use cached models from the catalog
+        modelIds = entry.models;
+        modified = new Date(entry.updatedAt).toISOString();
+        
+        // Warn if models haven't been verified
+        if (!entry.stats.validated && getLevel() >= 1) {
+          log(1, 'models', 'Unverified models in cache - run: copilot model discover for better results', { 
+            profileId, 
+            count: modelIds.length,
+            failedCount: entry.failedModels?.length ?? 0
+          });
+        } else if (getLevel() >= 1) {
+          log(1, 'models', 'Using verified cached models for /api/tags', { count: modelIds.length, profileId });
         }
+      } else if (getLevel() >= 1) {
+        log(1, 'models', 'No cached models found - run: copilot model discover', { profileId });
       }
     }
 
-    let modelIds = entry?.models ?? [];
+    // If no cached models available, use a basic fallback
     if (modelIds.length === 0) {
-      try {
-        modelIds = await testModels(activeToken, profileId);
-      } catch (error) {
-        if (getLevel() >= 1) {
-          log(1, 'models', 'fallback discovery failed', { error: (error as any)?.message || String(error) });
-        }
-      }
+      modelIds = ['gpt-4', 'gpt-4o', 'gpt-4o-mini'];
     }
 
-    if (modelIds.length === 0) {
-      modelIds = ['gpt-4'];
-    }
-
-    const modified = entry?.updatedAt ? new Date(entry.updatedAt).toISOString() : new Date().toISOString();
     const payload = buildTagsPayload(modelIds, modified);
-
     res.json(payload);
   });
 
@@ -414,7 +410,33 @@ async function forwardOllamaStreamResponse(
       await refreshServerToken();
     }
     const errorText = await safeReadText(upstream);
-    res.status(upstream.status || 502).json({ error: errorText || 'GitHub Copilot streaming request failed' });
+    const status = upstream.status || 502;
+    
+    // Try to parse error response as JSON first, return it directly if valid
+    if (errorText) {
+      try {
+        const parsed = JSON.parse(errorText);
+        // Add helpful context for model_not_supported errors
+        if (parsed.error?.code === 'model_not_supported') {
+          if (getLevel() >= 1) {
+            log(1, 'models', 'Requested model not supported - may need to refresh model list', { 
+              model, 
+              status 
+            });
+          }
+          // Enhance the error message with suggestion
+          if (!parsed.error.hint) {
+            parsed.error.hint = 'Try running: copilot model discover --verify';
+          }
+        }
+        res.status(status).json(parsed);
+        return;
+      } catch {
+        // Not valid JSON, wrap it as a string error
+      }
+    }
+    
+    res.status(status).json({ error: errorText || 'GitHub Copilot streaming request failed' });
     return;
   }
 
